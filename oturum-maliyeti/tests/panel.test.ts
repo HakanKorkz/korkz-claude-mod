@@ -95,6 +95,7 @@ test('model seçimi yalnızca bu projede geçerli, plana dahil olmayan kilitli',
   })
   on('command.register', () => ({ value: undefined }) as never)
   on('ui.close', () => ({ value: undefined }) as never)
+  on('session.surfaces', () => ({ value: ['terminal'] }) as never)
   on('session.start', () => ({ cwd: kok }) as never)
   const gidenler: string[] = []
   on('turn.step', async function* ($, e) {
@@ -358,6 +359,7 @@ test('başka oturumun limitleri paylaşılır, ↻ ile /usage çekilir', async (
   on('ui.close', () => ({ value: undefined }) as never)
   on('command.register', () => ({ value: undefined }) as never)
   on('session.usage', () => ({ value: { context: { window: 200_000 }, rateLimits: [] } }) as never)
+  on('session.surfaces', () => ({ value: ['terminal'] }) as never)
   on('session.start', () => ({ cwd: '/p' }) as never)
   on('store.get', ($, e) => ({ value: store.get((e as unknown as { key: string }).key) }) as never)
   on('store.set', ($, e) => {
@@ -403,6 +405,7 @@ test('limitler 5 dakikadan eskiyse kendiliğinden yenilenir, boştaki oturum yen
   on('ui.close', () => ({ value: undefined }) as never)
   on('command.register', () => ({ value: undefined }) as never)
   on('session.usage', () => ({ value: { context: { window: 200_000 }, rateLimits: [] } }) as never)
+  on('session.surfaces', () => ({ value: ['terminal'] }) as never)
   on('session.start', () => ({ cwd: '/p' }) as never)
   on('store.get', ($, e) => ({ value: store.get((e as unknown as { key: string }).key) }) as never)
   on('store.set', ($, e) => {
@@ -452,6 +455,7 @@ test('⏻ Kapat onay ister, Evet /exit çalıştırır', async ($, on) => {
   on('ui.render', ($, e) => { const { Box } = $.ui.resolve(e); return h(Box, { key: 'bos' }) as never })
   on('ui.toast', () => ({ value: undefined }) as never)
   on('command.register', () => ({ value: undefined }) as never)
+  on('session.surfaces', () => ({ value: ['terminal'] }) as never)
   on('session.start', () => ({ cwd: '/p' }) as never)
   on('process.run', () => ({ value: { exitCode: 1, stdout: '', stderr: '' } }) as never)
   on('command.run', { command: 'exit' }, () => {
@@ -491,6 +495,7 @@ test('güncelleme varsa şerit eski ve yeni sürümü gösterir, saatte bir yeni
   on('ui.toast', ($, e) => { toasts.push(e.text); return { value: undefined } as never })
   on('ui.close', () => ({ value: undefined }) as never)
   on('command.register', () => ({ value: undefined }) as never)
+  on('session.surfaces', () => ({ value: ['terminal'] }) as never)
   on('session.start', () => ({ cwd: '/p' }) as never)
   on('session.usage', () => ({ value: { context: { window: 200_000 }, rateLimits: [] } }) as never)
   on('process.run', () => ({ value: { exitCode: 1, stdout: '', stderr: '' } }) as never)
@@ -517,4 +522,19 @@ test('güncelleme varsa şerit eski ve yeni sürümü gösterir, saatte bir yeni
   expect(await ui2.find({ type: 'Text', text: /güncel/ })).toBeDefined()
   expect(await ui2.find({ type: 'Text', text: /→/ })).toBeUndefined()
   await ui2.unmount()
+})
+
+test('Claude Desktop gibi terminalsiz oturumda kapalı kalır', async ($, on) => {
+  const komutlar: string[] = []
+  on('ui.render', ($, e) => { const { Box } = $.ui.resolve(e); return h(Box, { key: 'bos' }) as never })
+  on('session.surfaces', () => ({ value: ['desktop'] }) as never)
+  on('command.register', ($, e) => { komutlar.push((e as { name: string }).name); return { value: undefined } as never })
+  on('session.start', () => ({ cwd: '/p' }) as never)
+  on('session.measure', ($, e) => ({ changed: e.changed }))
+  await $.session.start({ source: 'startup', cwd: '/p' } as never)
+  await $.session.measure({ context: { tokens: 50_000, window: 200_000, percent: 25 }, rateLimits: [], cost: { usd: 1.5 }, changed: ['cost'] })
+  expect(komutlar).toEqual([])
+  const ui = await $.ui.mount({ plugin: 'oturum-maliyeti', surface: 'desktop', component: 'AbovePrompt', props: { hasSurvey: false, isWorking: false, maxRows: 20, bodyColumns: 120 } } as never)
+  expect(await ui.find({ type: 'Text', text: /Bağlam|\$1,50/ })).toBeUndefined()
+  await ui.unmount()
 })

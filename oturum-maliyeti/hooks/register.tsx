@@ -588,8 +588,14 @@ async function surumYenile($: EngineInterface, bildir: boolean) {
 const once = (ms: number) =>
   ms < 60_000 ? 'şimdi' : ms < 3_600_000 ? `${Math.floor(ms / 60_000)} dk önce` : `${Math.floor(ms / 3_600_000)} sa önce`
 
+// Eklenti yalnızca terminalde (REPL) çalışır; Claude Desktop gibi terminalsiz oturumlarda
+// hiçbir şey yapmaz: şerit, komut, bildirim ve model seçimi devre dışı kalır.
+let kapali = false
+
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
+    kapali = !(await $.session.surfaces()).includes('terminal')
+    if (kapali) return next(e)
     await $.command.register({
       name: 'maliyet',
       description: 'Token ve maliyet şeridini gösterir ya da gizler',
@@ -647,6 +653,7 @@ export const register: Register = on => {
 
   // /model ya da /config ile model seçen kullanıcı onu ister: projenin seçimi kalkar.
   on('command.run', { command: 'model' }, async ($, e, next) => {
+    if (kapali) return next(e)
     const r = await next(e)
     await modelYenile($)
     if (e.args.trim() !== '' && (await read($, projeModeli)) !== null) {
@@ -657,6 +664,7 @@ export const register: Register = on => {
   }).catch(($, e, next) => next(e))
 
   on('config.set', { key: 'model' }, async ($, e, next) => {
+    if (kapali) return next(e)
     const r = await next(e)
     await modelYenile($)
     if (r.deny === undefined && (await read($, projeModeli)) !== null) {
@@ -667,6 +675,7 @@ export const register: Register = on => {
 
   // Bu projede seçili model ana döngünün her isteğinde kullanılır; alt ajanlar kendi modelinde kalır.
   on('agent.spawn', async ($, e, next) => {
+    if (kapali) return next(e)
     const r = await next(e)
     if (r.agentId !== undefined) {
       const id = r.agentId
@@ -693,6 +702,7 @@ export const register: Register = on => {
   }).catch(($, e, next) => next(e))
 
   on('turn.step', async function* ($, e, next) {
+    if (kapali) return yield* next(e)
     if (e.agentId !== undefined) {
       const id = e.agentId
       await ajanBul($, id).catch(() => undefined)
@@ -705,6 +715,7 @@ export const register: Register = on => {
   })
 
   on('session.measure', async ($, e, next) => {
+    if (kapali) return next(e)
     const simdi = await $.clock.now()
     await update($, usage, u => ({
       ...u,
@@ -719,6 +730,7 @@ export const register: Register = on => {
   })
 
   on('prompt.submit', async ($, e, next) => {
+    if (kapali) return next(e)
     sonEtkinlik = await $.clock.now().catch(() => sonEtkinlik)
     if (e.command === undefined) {
       await update($, plugins, p => ({ ...p, thisTurn: [] }))
@@ -739,6 +751,7 @@ export const register: Register = on => {
   // Slash komutuyla çağrılan plugin skill'leri; Skill aracıyla gelenler tool.call'da sayılır.
   let skillAraci = 0
   on('skill.prompt', async ($, e, next) => {
+    if (kapali) return next(e)
     const ad = e.pluginName
     if (ad !== undefined && skillAraci === 0) {
       await update($, plugins, p => ({ ...p, calls: ekle(p.calls, ad, 1), thisTurn: turaEkle(p.thisTurn, ad) }))
@@ -748,6 +761,7 @@ export const register: Register = on => {
   })
 
   on('tool.call', async ($, e, next) => {
+    if (kapali) return next(e)
     await update($, tools, t => ({ ...t, running: ekle(t.running, e.tool, 1) }))
     const ajanId = e.agentId
     if (ajanId !== undefined) await ajanGuncelle($, ajanId, a => ({ ...a, sonArac: e.tool }))
@@ -787,6 +801,7 @@ export const register: Register = on => {
   })
 
   on('turn.complete', async ($, e, next) => {
+    if (kapali) return next(e)
     if (e.agentId !== undefined) {
       const id = e.agentId
       const simdi = await $.clock.now()
@@ -821,6 +836,7 @@ export const register: Register = on => {
   })
 
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
+    if (kapali) return next(e)
     if (e.props.hasSurvey || (await read($, isHidden))) {
       return next(e)
     }
