@@ -522,9 +522,26 @@ async function usageCek($: EngineInterface) {
   await $.store.set('usageKilit', simdi).catch(() => undefined)
   const r = await $.process.run(USAGE_ARGV, { timeoutMs: 60_000, stdin: '' }).catch(() => undefined)
   const liste = r?.exitCode === 0 ? usageCoz(r.stdout, await $.clock.now()) : []
-  if (liste.length > 0) await limitYaz($, liste, await $.clock.now(), 'usage')
-  return liste.length > 0
+  if (liste.length > 0) {
+    await limitYaz($, liste, await $.clock.now(), 'usage')
+    return true
+  }
+  // Yeni Claude Code sürümlerinde /usage yüzdeleri yazmıyor: Claude Code'un son
+  // istekte ölçtüğü limitler kullanılır. Ölçüm zamanı bilinmediği için depoya
+  // yazılmaz; başka oturumların daha taze değerini ezmesin.
+  const oturum = await $.session.usage().catch(() => undefined)
+  const rl = oturum?.rateLimits ?? []
+  if (rl.length === 0) return false
+  const ham = rl.map(l => ({ kind: l.kind, percentUsed: l.percentUsed, resetsAt: l.resetsAt }))
+  await update($, usage, u => {
+    const yeni = limitler(ham, simdi)
+    return { ...u, limits: [...yeni, ...u.limits.filter(l => !yeni.some(y => y.kind === l.kind))] }
+  })
+  return true
 }
+
+// Son yenileme denemesi; /usage boş dönse de otomatik yenileme 5 dakikada bir kalır.
+let sonDeneme = 0
 
 async function usageYenile($: EngineInterface) {
   if ((await read($, limitDurumu)).yenileniyor) return
@@ -540,7 +557,8 @@ async function otomatikYenile($: EngineInterface) {
   const simdi = await $.clock.now()
   if (simdi - sonEtkinlik > ETKIN_SURE || (await read($, limitDurumu)).yenileniyor) return
   const kilit = (await $.store.get('usageKilit').catch(() => undefined)) as number | undefined
-  if (simdi - limitZamani < OTOMATIK_ARALIK || (kilit !== undefined && simdi - kilit < 60_000)) return
+  if (simdi - limitZamani < OTOMATIK_ARALIK || simdi - sonDeneme < OTOMATIK_ARALIK || (kilit !== undefined && simdi - kilit < 60_000)) return
+  sonDeneme = simdi
   await usageYenile($)
 }
 

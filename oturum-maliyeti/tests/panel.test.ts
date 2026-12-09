@@ -538,3 +538,48 @@ test('Claude Desktop gibi terminalsiz oturumda kapalı kalır', async ($, on) =>
   expect(await ui.find({ type: 'Text', text: /Bağlam|\$1,50/ })).toBeUndefined()
   await ui.unmount()
 })
+
+// Claude Code 2.1.3xx: /usage artık yüzdeleri değil yalnızca kullanım dökümünü yazar.
+const YENI_USAGE_METNI = `You are currently using your subscription to power your Claude Code usage
+
+What's contributing to your usage?
+Approximate · sessions on this machine only · shares overlap
+
+Last 24h · 1130 requests · 4 sessions
+  67%  Start fresh when you switch tasks · run /clear`
+
+test('/usage limit yazmazsa ↻ limitleri oturumdan alır; ikisi de boşsa uyarır', async ($, on) => {
+  mock.clock(on, { now: new Date(2026, 9, 24, 15, 0).getTime() })
+  const toastlar: string[] = []
+  let oturumLimitleri: unknown[] = []
+  on('ui.render', ($, e) => { const { Box } = $.ui.resolve(e); return h(Box, { key: 'bos' }) as never })
+  on('ui.toast', ($, e) => { toastlar.push(String((e as unknown as { text: string }).text)); return { value: undefined } as never })
+  on('ui.close', () => ({ value: undefined }) as never)
+  on('command.register', () => ({ value: undefined }) as never)
+  on('session.usage', () => ({ value: { context: { window: 200_000 }, rateLimits: oturumLimitleri } }) as never)
+  on('session.surfaces', () => ({ value: ['terminal'] }) as never)
+  on('session.start', () => ({ cwd: '/p' }) as never)
+  on('store.get', () => ({ value: undefined }) as never)
+  on('store.set', () => ({ value: undefined }) as never)
+  on('process.run', ($, e) => {
+    const argv = (e as unknown as { argv: string[] }).argv
+    return { value: { exitCode: 0, stdout: argv.includes('/usage') ? YENI_USAGE_METNI : '', stderr: '' } } as never
+  })
+  await $.session.start({ source: 'startup', cwd: '/p' } as never)
+  const ui = await $.ui.mount({ plugin: 'oturum-maliyeti', surface: 'terminal', component: 'AbovePrompt', props: { hasSurvey: false, isWorking: false, maxRows: 30, bodyColumns: 160 } } as never)
+
+  // İki kaynak da boş: uyarı çıkar.
+  await ui.press({ key: 'limit-yenile' })
+  expect(toastlar.filter(t => t.startsWith('Limitler okunamadı'))).toHaveLength(1)
+
+  // Oturum limitleri biliyor: uyarı yok, şerit onları gösterir.
+  oturumLimitleri = [
+    { kind: 'five_hour', percentUsed: 41, resetsAt: '2026-10-24T16:59:00Z' },
+    { kind: 'seven_day', percentUsed: 63, resetsAt: '2026-10-25T12:59:00Z' },
+  ]
+  await ui.press({ key: 'limit-yenile' })
+  expect(toastlar.filter(t => t.startsWith('Limitler okunamadı'))).toHaveLength(1)
+  expect(await ui.find({ type: 'Text', text: /5 saatlik .*%41/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /Haftalık .*%63/ })).toBeDefined()
+  await ui.unmount()
+})
